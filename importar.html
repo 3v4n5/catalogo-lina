@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Importar catálogo</title>
+<style>
+body{font:15px/1.5 system-ui,sans-serif;background:#0d0f12;color:#e8eaee;max-width:640px;margin:32px auto;padding:0 16px}
+h1{font-size:20px} .c{background:#161a20;border:1px solid #262c36;border-radius:12px;padding:16px;margin:14px 0}
+input,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid #333b48;background:#0d0f12;color:inherit;width:100%;box-sizing:border-box;margin:4px 0}
+button{background:#d8202f;border:0;font-weight:600;cursor:pointer} button:disabled{opacity:.5}
+pre{white-space:pre-wrap;font-size:13px;color:#aab3c2;max-height:260px;overflow:auto}
+.ok{color:#5ad28b}.er{color:#ff7b7b}
+</style></head><body>
+<h1>Importar catálogo (uso único)</h1>
+<div class="c" id="login"><b>1. Iniciar sesión</b><input id="em" type="email" placeholder="correo"><input id="pw" type="password" placeholder="contraseña"><button id="bl">Entrar</button><div id="ml"></div></div>
+<div class="c" id="s2" hidden><b>2. Perfil del negocio</b><div id="mp">—</div><button id="bp">Crear / actualizar perfil</button></div>
+<div class="c" id="s3" hidden><b>3. Fotos</b> <span id="cnt"></span><input id="fi" type="file" multiple accept="image/webp,image/jpeg,image/png"><div id="mf"></div></div>
+<div class="c" id="s4" hidden><b>4. Vehículos</b><button id="bv">Crear vehículos</button><div id="mv"></div></div>
+<pre id="log"></pre>
+<script src="config.js"></script><script src="store.js"></script>
+<script>
+(async () => {
+const $ = id => document.getElementById(id), log = t => { $('log').textContent += t + '\n'; };
+const K = 'importar-fotos-v1'; let M = null, fotos = {};
+try { fotos = JSON.parse(localStorage.getItem(K) || '{}'); } catch {}
+const save = () => localStorage.setItem(K, JSON.stringify(fotos));
+const cuenta = () => Object.values(fotos).reduce((a, o) => a + Object.keys(o).length, 0);
+M = await (await fetch('manifest.json?' + Date.now())).json();
+const total = M.vehiculos.reduce((a, v) => a + v.fotos.length, 0);
+const act = () => { $('cnt').textContent = cuenta() + ' / ' + total + ' subidas'; };
+async function listo() {
+  $('login').hidden = true; $('s2').hidden = false; $('s3').hidden = false; $('s4').hidden = false;
+  const n = await Store.miNegocio().catch(() => null);
+  $('mp').innerHTML = n ? '<span class="ok">Perfil existe: ' + n.nombre + ' (' + n.slug + ')</span>' : 'Aún no existe.'; act();
+}
+$('bl').onclick = async () => {
+  try { await Store.entrar($('em').value.trim(), $('pw').value); await listo(); } catch (e) { $('ml').innerHTML = '<span class="er">' + e.message + '</span>'; }
+};
+$('bp').onclick = async () => {
+  try {
+    const n0 = M.negocio, SLUG = 'lina-escobar';
+    let n = await Store.miNegocio().catch(() => null);
+    if (!n) n = await Store.guardarNegocio({ ...n0, slug: SLUG });
+    n = await Store.guardarNegocio({ ...n0, slug: SLUG });
+    if (!n.foto_url) { const b = await (await fetch('asesora.webp')).blob(); const url = await Store.subirPerfil(new File([b], 'asesora.webp', { type: b.type })); n = await Store.guardarNegocio({ foto_url: url }); }
+    $('mp').innerHTML = '<span class="ok">Perfil listo: ' + n.slug + '</span>'; log('perfil ok, slug ' + n.slug);
+  } catch (e) { $('mp').innerHTML = '<span class="er">' + e.message + '</span>'; log('ERROR perfil: ' + e.message); }
+};
+$('fi').onchange = async ev => {
+  const fs = [...ev.target.files]; let ok = 0;
+  for (const f of fs) {
+    const m = /^([A-Z0-9]+)__(\d+)\.\w+$/.exec(f.name); if (!m) { log('ignorada ' + f.name); continue; }
+    const [, ref, nn] = m; if (fotos[ref]?.[nn]) { ok++; continue; }
+    try { (fotos[ref] ||= {})[nn] = await Store.subirFoto(ref, f); save(); ok++; act(); } catch (e) { log('ERROR ' + f.name + ': ' + e.message); }
+  }
+  $('mf').innerHTML = '<span class="ok">Lote listo: ' + ok + '/' + fs.length + '</span>'; act();
+};
+$('bv').onclick = async () => {
+  const hay = new Set((await Store.vehiculos()).map(v => v.ref)); let c = 0, s = 0, f = 0;
+  for (const v of M.vehiculos) {
+    if (hay.has(v.ref)) { s++; continue; }
+    const subidas = fotos[v.ref] || {}, falta = v.fotos.filter(k => !subidas[k]);
+    if (falta.length) { f++; log('FALTAN fotos ' + v.ref + ': ' + falta.join(',')); continue; }
+    const { fotos: _, ...r } = v;
+    try { await Store.guardarVehiculo({ ...r, vendido: false, oculto: false, fotos: v.fotos.map(k => subidas[k]) }); c++; log('creado ' + v.ref); } catch (e) { f++; log('ERROR ' + v.ref + ': ' + e.message); }
+  }
+  $('mv').innerHTML = '<span class="ok">Creados ' + c + '</span> · ya existían ' + s + ' · con problema ' + f;
+};
+if (await Store.sesion()) await listo();
+})();
+</script></body></html>
